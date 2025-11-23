@@ -920,15 +920,29 @@
                     this.updateLoadingProgress('Setting up controls...', 90);
                     this.setupEventListeners();
                     
-                    // Setup service worker
-                    this.updateLoadingProgress('Setting up offline support...', 95);
-                    await this.setupServiceWorker();
-                    
-                    // Finalize
+                    // Setup Install Prompt (Missing in original code)
+                    this.updateLoadingProgress('Setting up install prompt...', 95);
+                    this.setupInstallPrompt();
+
+                    // CRITICAL FIX: Remove Loading Screen BEFORE Service Worker
                     this.updateLoadingProgress('Ready to play!', 100);
                     await this.delay(500);
                     
                     console.log('✅ Chess Club initialized successfully');
+                    console.log('🎮 Game state:', this.gameState);
+                    console.log('♟️ Board state:', this.board);
+                    console.log('🎯 Canvas ready:', !!this.canvas);
+
+                    // Hide loading screen once everything is ready
+                    const loadingScreen = document.getElementById('loadingScreen');
+                    if (loadingScreen) {
+                        loadingScreen.style.opacity = '0';
+                        setTimeout(() => loadingScreen.remove(), 600);
+                    }
+
+                    // CRITICAL FIX: Setup Service Worker LAST (Non-blocking)
+                    // We do NOT 'await' this so the game starts even if SW fails
+                    this.setupServiceWorker();
                     
                 } catch (error) {
                     console.error('❌ Initialization error:', error);
@@ -1028,8 +1042,15 @@
             setupEventListeners() {
                 // Canvas events
                 if (this.canvas) {
-                    this.canvas.addEventListener('click', (e) => this.handleCanvasClick(e));
+                    console.log('🎯 Setting up canvas click listener...');
+                    this.canvas.addEventListener('click', (e) => {
+                        console.log('🖱️ Canvas click detected!', e);
+                        this.handleCanvasClick(e);
+                    });
                     this.canvas.addEventListener('keydown', (e) => this.handleKeyDown(e));
+                    console.log('✅ Canvas event listeners attached');
+                } else {
+                    console.error('❌ Canvas not found when setting up event listeners');
                 }
                 
                 // Control buttons
@@ -1301,11 +1322,6 @@
                 }
 
                 return { score: maximizingPlayer ? alpha : beta, move: bestMove?.move };
-                
-                // Local helper function
-                function currentPlayer() {
-                    return maximizingPlayer ? 'black' : 'white';
-                }
             }
 
             // Enhanced position evaluation with more sophisticated heuristics
@@ -2082,40 +2098,47 @@
             // Handle canvas click
             handleCanvasClick(event) {
                 if (this.gameState.isGameOver || this.gameState.aiThinking) return;
-                
+
                 const rect = this.canvas.getBoundingClientRect();
                 const x = event.clientX - rect.left;
                 const y = event.clientY - rect.top;
-                
+
                 const col = Math.floor(x / this.squareSize);
                 const row = Math.floor(y / this.squareSize);
-                
+
                 if (row < 0 || row >= 8 || col < 0 || col >= 8) return;
-                
+
                 const clickedPiece = this.board[row][col];
-                
-                // Clear selection if clicked on empty square or opponent piece without selection
-                if (!this.selectedSquare || 
-                    (this.selectedSquare && !clickedPiece.startsWith(this.gameState.currentPlayer))) {
-                    
-                    if (this.selectedSquare) {
-                        // Try to make move
-                        if (this.executeMove(this.selectedSquare, { row, col })) {
-                            this.playSound(440, 0.1);
-                        }
+
+                // CASE 1: We already have a piece selected
+                if (this.selectedSquare) {
+                    // Check if the clicked square is a valid move for the selected piece
+                    const isLegalMove = this.legalMoves.some(m => m.row === row && m.col === col);
+
+                    if (isLegalMove) {
+                        // EXECUTE MOVE
+                        this.executeMove(this.selectedSquare, { row, col });
+                        this.playSound(440, 0.1);
                         this.selectedSquare = null;
                         this.legalMoves = [];
-                    } else if (clickedPiece && clickedPiece.startsWith(this.gameState.currentPlayer)) {
-                        // Select piece
+                    } 
+                    // If we clicked our own piece (different one), switch selection
+                    else if (clickedPiece && clickedPiece.startsWith(this.gameState.currentPlayer)) {
                         this.selectedSquare = { row, col };
                         this.legalMoves = this.getLegalMovesForPiece(row, col, clickedPiece);
                     }
-                } else if (clickedPiece.startsWith(this.gameState.currentPlayer)) {
-                    // Change selection
+                    // If we clicked an empty square that isn't a legal move, deselect
+                    else {
+                        this.selectedSquare = null;
+                        this.legalMoves = [];
+                    }
+                } 
+                // CASE 2: No piece selected, try to select one
+                else if (clickedPiece && clickedPiece.startsWith(this.gameState.currentPlayer)) {
                     this.selectedSquare = { row, col };
                     this.legalMoves = this.getLegalMovesForPiece(row, col, clickedPiece);
                 }
-                
+
                 this.render();
             }
 
@@ -2580,7 +2603,7 @@
             }
 
             drawPieces() {
-                this.ctx.font = `${this.squareSize * 0.8}px Arial`;
+                this.ctx.font = `bold ${this.squareSize * 0.8}px Arial`; // Added 'bold'
                 this.ctx.textAlign = 'center';
                 this.ctx.textBaseline = 'middle';
                 
@@ -2598,12 +2621,18 @@
                         };
                         
                         const symbol = symbols[piece] || '?';
+                        
+                        const x = col * this.squareSize + this.squareSize / 2;
+                        const y = row * this.squareSize + this.squareSize / 2;
+
+                        // DRAW OUTLINE (Stroke) first
+                        this.ctx.lineWidth = 3;
+                        this.ctx.strokeStyle = color === 'white' ? '#000000' : '#ffffff';
+                        this.ctx.strokeText(symbol, x, y);
+
+                        // DRAW FILL
                         this.ctx.fillStyle = color === 'white' ? '#ffffff' : '#000000';
-                        this.ctx.fillText(
-                            symbol,
-                            col * this.squareSize + this.squareSize / 2,
-                            row * this.squareSize + this.squareSize / 2
-                        );
+                        this.ctx.fillText(symbol, x, y);
                     }
                 }
             }
@@ -2654,47 +2683,20 @@
             }
         }
 
-        // PWA Service Worker Registration (Critical for offline support)
-        if ('serviceWorker' in navigator) {
-            window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./service-worker.js')
-                    .then(reg => {
-                        console.log('✅ SW registered:', reg);
-                        // Check for updates periodically
-                        if (reg.waiting) {
-                            console.log('🆕 Update available');
-                            if (confirm('New version available! Reload to update?')) {
-                                reg.waiting.postMessage({type: 'SKIP_WAITING'});
-                                window.location.reload();
-                            }
-                        }
-                    })
-                    .catch(err => console.error('❌ SW registration failed:', err));
-            });
-        }
-
         // Initialize the game when the page loads
         document.addEventListener('DOMContentLoaded', () => {
             try {
                 window.chessClub = new ChessClub();
                 console.log('🎮 Chess Club initialized successfully');
-                
-                // Hide loading screen once everything is ready
-                const loadingScreen = document.getElementById('loadingScreen');
-                if (loadingScreen) {
-                    loadingScreen.style.opacity = '0';
-                    setTimeout(() => loadingScreen.remove(), 600);
-                }
             } catch (error) {
                 console.error('❌ Failed to initialize Chess Club:', error);
-                
-                // Hide loading screen even on error
-                const loadingScreen = document.getElementById('loadingScreen');
-                if (loadingScreen) {
-                    loadingScreen.style.opacity = '0';
-                    setTimeout(() => loadingScreen.remove(), 600);
-                }
             }
+        });
+
+        // Clean loading screen removal - separate from initialization
+        document.addEventListener('DOMContentLoaded', () => {
+            // Loading screen removal moved to init() method for proper timing
+            console.log('📱 DOMContentLoaded - game initialization started');
         });
     </script>
 </body>
