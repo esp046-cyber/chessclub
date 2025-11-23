@@ -928,8 +928,6 @@
                     this.updateLoadingProgress('Ready to play!', 100);
                     await this.delay(500);
                     
-                    this.showLoadingComplete();
-                    
                     console.log('✅ Chess Club initialized successfully');
                     
                 } catch (error) {
@@ -1107,16 +1105,6 @@
                 }
             }
 
-            showLoadingComplete() {
-                const loadingScreen = document.getElementById('loadingScreen');
-                setTimeout(() => {
-                    loadingScreen.style.opacity = '0';
-                    setTimeout(() => {
-                        loadingScreen.style.display = 'none';
-                    }, 500);
-                }, 1000);
-            }
-
             // Enhanced AI with improved move animation and visibility
             async makeAIMove() {
                 if (this.gameState.currentPlayer !== 'black' || 
@@ -1139,7 +1127,7 @@
                     this.updateGameStatus('AI is calculating best move...', true);
                     
                     // Enhanced minimax with move ordering and better heuristics
-                    const bestMove = await this.enhancedMinimax(this.board, depth, -Infinity, Infinity, true);
+                    const bestMove = this.enhancedMinimax(this.board, depth, -Infinity, Infinity, true);
                     
                     this.aiThinkTime = performance.now() - startTime;
                     
@@ -1264,13 +1252,13 @@
             }
 
             // Enhanced Minimax with move ordering and better heuristics
-            async enhancedMinimax(board, depth, alpha, beta, maximizingPlayer) {
+            enhancedMinimax(board, depth, alpha, beta, maximizingPlayer) {
+                const currentPlayer = maximizingPlayer ? 'black' : 'white';
+                
                 if (depth === 0 || this.gameState.isGameOver) {
                     const evaluation = this.enhancedEvaluatePosition(board, currentPlayer);
                     return { score: evaluation };
                 }
-
-                const currentPlayer = maximizingPlayer ? 'black' : 'white';
                 let legalMoves = this.getAllLegalMoves(currentPlayer, board);
 
                 if (legalMoves.length === 0) {
@@ -1291,7 +1279,7 @@
 
                 for (const move of legalMoves) {
                     const newBoard = this.simulateMove(board, move);
-                    const result = await this.enhancedMinimax(newBoard, depth - 1, alpha, beta, !maximizingPlayer);
+                    const result = this.enhancedMinimax(newBoard, depth - 1, alpha, beta, !maximizingPlayer);
                     
                     if (maximizingPlayer) {
                         if (result.score > alpha) {
@@ -2666,13 +2654,46 @@
             }
         }
 
+        // PWA Service Worker Registration (Critical for offline support)
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./service-worker.js')
+                    .then(reg => {
+                        console.log('✅ SW registered:', reg);
+                        // Check for updates periodically
+                        if (reg.waiting) {
+                            console.log('🆕 Update available');
+                            if (confirm('New version available! Reload to update?')) {
+                                reg.waiting.postMessage({type: 'SKIP_WAITING'});
+                                window.location.reload();
+                            }
+                        }
+                    })
+                    .catch(err => console.error('❌ SW registration failed:', err));
+            });
+        }
+
         // Initialize the game when the page loads
         document.addEventListener('DOMContentLoaded', () => {
             try {
                 window.chessClub = new ChessClub();
                 console.log('🎮 Chess Club initialized successfully');
+                
+                // Hide loading screen once everything is ready
+                const loadingScreen = document.getElementById('loadingScreen');
+                if (loadingScreen) {
+                    loadingScreen.style.opacity = '0';
+                    setTimeout(() => loadingScreen.remove(), 600);
+                }
             } catch (error) {
                 console.error('❌ Failed to initialize Chess Club:', error);
+                
+                // Hide loading screen even on error
+                const loadingScreen = document.getElementById('loadingScreen');
+                if (loadingScreen) {
+                    loadingScreen.style.opacity = '0';
+                    setTimeout(() => loadingScreen.remove(), 600);
+                }
             }
         });
     </script>
